@@ -52,6 +52,17 @@ Vérifier : `python ~/.local/bin/backloggd-eden.py --test` (Shizuku et site) ou 
 
 > Backloggd n'a pas d'API publique. Ce projet utilise les mêmes endpoints que le site lui-même, tels que documentés par [backloggd-mcp](https://github.com/DenisionSoft/backloggd-mcp). Ils peuvent changer sans préavis.
 
+### Jeux PS4 et PS5 (PlayStation Network)
+
+Le site lit le temps de jeu total de chaque jeu sur le compte PSN (la liste « jeux joués » de
+l'app PlayStation, API non officielle) et en tire le temps du jour, comme pour Steam. La fiche
+Backloggd PS4 ou PS5 est choisie selon la console.
+
+Connexion, depuis l'onglet Journal du site : se connecter sur playstation.com, ouvrir
+https://ca.account.sony.com/api/v1/ssocookie et coller ce qui s'affiche. La connexion dure
+environ deux mois ; le site affiche « PlayStation · expire dans N j » et, sept jours avant la
+fin ou en cas d'échec, le champ pour la renouveler sur tous les onglets.
+
 ## Mise en place
 
 1. Sur Steam, mets les « Détails des jeux » de ton profil en public, puis crée une clé sur <https://steamcommunity.com/dev/apikey>.
