@@ -1,7 +1,10 @@
+import { cleanNpsso } from '../../lib/psn.mjs';
 import { deleteGame, deleteSession, reopenChoice, restoreGame } from '../../lib/sync.mjs';
-import { loadDeckSeen, loadState, makeBackloggd, markDeckSeen, runSync, saveCookie, saveReport, saveState } from '../../lib/run.mjs';
+import { connectPsn, loadDeckSeen, loadState, makeBackloggd, markDeckSeen, runSync, saveCookie, saveReport, saveState } from '../../lib/run.mjs';
 
 const json = (status, body) => Response.json(body, { status });
+// Steam games are keyed by their numeric app id; emulated (ns:) and PlayStation (psn:) games by a string.
+const keyOf = (appid) => (/^(ns|psn):/.test(String(appid ?? '')) ? appid : Number(appid));
 
 /**
  * Owner-only control endpoint, behind `Authorization: Bearer $SYNC_TOKEN`.
@@ -10,7 +13,7 @@ const json = (status, body) => Response.json(body, { status });
  *   POST {"action":"run"}                    run a sync now
  *   POST {"action":"map","appid":N,"slug":"hades"}   pin a Steam app to a Backloggd game
  *   POST {"action":"map","appid":N,"skip":true}      never sync this app
- *   Non-Steam games use their key from `unmapped` instead of a number: "appid":"ns:Chrono Trigger"
+ *   Non-Steam games use their key from `unmapped` instead of a number: "appid":"ns:Chrono Trigger", "psn:CUSA00000_00"
  *   POST {"action":"cookie","value":"..."}  replace the Backloggd session cookie without a redeploy
  *   POST {"action":"play","name":"SoulCalibur II (USA)","date":"2026-10-13","minutes":45,"system":"gc"}
  *                                            day total from the Steam Deck watcher (deck/)
@@ -24,6 +27,7 @@ const json = (status, body) => Response.json(body, { status });
  *   POST {"action":"restore","gameId":1565}  take a game off the deleted list
  *   POST {"action":"unskip","appid":N}       forget "never sync" for an app: it is offered for choice again
  *   POST {"action":"inspect","gameId":1565}  raw Backloggd log for one game (debugging)
+ *   POST {"action":"psn","npsso":"..."}     connect the PlayStation account (NPSSO from ca.account.sony.com/api/v1/ssocookie)
  *   POST {"action":"ping"}                   connection test from the watcher's --test
  */
 export default async (req) => {
@@ -49,6 +53,7 @@ export default async (req) => {
                 .map(([appid]) => ({ appid, name: state.skippedNames?.[appid] ?? Object.values(state.days).find((d) => String(d.appid) === appid)?.name ?? null })),
             deck: await loadDeckSeen(),
             phone: await loadDeckSeen('phone'),
+            psn: state.psn ?? null,
         });
     }
 
@@ -60,7 +65,7 @@ export default async (req) => {
             return json(200, await runSync());
 
         case 'map': {
-            const appid = String(body.appid ?? '').startsWith('ns:') ? body.appid : Number(body.appid);
+            const appid = keyOf(body.appid);
             if (typeof appid === 'number' && !Number.isFinite(appid)) return json(400, { error: 'appid required' });
             const state = await loadState();
             if (body.skip) {
@@ -84,7 +89,7 @@ export default async (req) => {
         }
 
         case 'rechoose': {
-            const appid = String(body.appid ?? '').startsWith('ns:') ? body.appid : Number(body.appid);
+            const appid = keyOf(body.appid);
             if (typeof appid === 'number' && !Number.isFinite(appid)) return json(400, { error: 'appid required' });
             const state = await loadState();
             if (!(await reopenChoice(state, await makeBackloggd(), appid))) return json(404, { error: 'unknown game' });
@@ -134,7 +139,7 @@ export default async (req) => {
         }
 
         case 'unskip': {
-            const appid = String(body.appid ?? '').startsWith('ns:') ? body.appid : Number(body.appid);
+            const appid = keyOf(body.appid);
             const state = await loadState();
             if (state.mappings[appid] !== null) return json(404, { error: 'not skipped' });
             delete state.mappings[appid];
@@ -154,6 +159,16 @@ export default async (req) => {
         case 'ping':
             await markDeckSeen(null, typeof body.device === 'string' && /^[a-z0-9_-]{1,20}$/.test(body.device) ? body.device : null);
             return json(200, { ok: true });
+
+        case 'psn': {
+            const npsso = cleanNpsso(body.npsso);
+            if (!npsso) return json(400, { error: 'NPSSO introuvable : colle la valeur de "npsso"' });
+            try {
+                return json(200, { ok: true, ...(await connectPsn(npsso)) });
+            } catch (err) {
+                return json(502, { error: String(err.message ?? err) });
+            }
+        }
 
         case 'cookie':
             if (!body.value) return json(400, { error: 'value required' });

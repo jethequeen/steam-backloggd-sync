@@ -192,7 +192,8 @@ const PLATFORMS = { win: 'PC', mac: 'Mac', linux: 'Linux', switch: 'Switch', ngc
   xbox: 'Xbox', xbox360: 'Xbox 360', xboxone: 'Xbox One', 'series-x-s': 'Xbox Series', arcade: 'Arcade', dc: 'Dreamcast', saturn: 'Saturn',
   'genesis-slash-megadrive': 'Mega Drive', sms: 'Master System', gamegear: 'Game Gear', ios: 'iOS', android: 'Android', 'switch-2': 'Switch 2', dos: 'DOS' };
 const platformName = (p) => (p ? PLATFORMS[p] ?? p : 'Autre');
-const SOURCES = { steam: 'Steam', deck: 'Steam Deck', phone: 'Téléphone' };
+const SOURCES = { steam: 'Steam', deck: 'Steam Deck', phone: 'Téléphone', psn: 'PlayStation' };
+const keyOf = (key) => (/^(ns|psn):/.test(String(key)) ? key : Number(key));
 
 const coverHtml = (url, title) => url
   ? `<img src="${esc(url)}" alt="" loading="lazy" onerror="this.outerHTML='<div class=ph>'+this.dataset.t+'</div>'" data-t="${esc(esc(title))}">`
@@ -248,7 +249,42 @@ function renderPills(s) {
   pillsEl.innerHTML = pill('Synchro', s.lastRun, 15 * 60e3)
     + pill('Steam Deck', s.deck?.at, 2 * 3600e3)
     + pill('Téléphone', s.phone?.at, 2 * 3600e3)
+    + (s.psn ? `<span class="pill" title="${esc(s.psn.error?.message ?? `Connexion valide jusqu’au ${fmt(s.psn.expiresAt)}`)}"><span class="dot ${psnLevel(s)}"></span>PlayStation · ${esc(psnShort(s))}</span>` : '')
     + (s.lastError ? `<span class="pill err" title="${esc(s.lastError.message)}"><span class="dot err"></span>Erreur</span>` : '');
+}
+
+/* ---------- PlayStation ---------- */
+
+const PSN_WARN_DAYS = 7;
+const psnDaysLeft = (s) => Math.floor((Date.parse(s.psn?.expiresAt ?? '') - Date.now()) / 86400e3);
+const psnLevel = (s) => (s.psn?.error ? 'err' : psnDaysLeft(s) < PSN_WARN_DAYS ? 'warn' : 'ok');
+const psnShort = (s) => (s.psn?.error ? 'à reconnecter' : psnDaysLeft(s) >= 0 ? `expire dans ${psnDaysLeft(s)} j` : 'expiré');
+
+// The NPSSO comes from a browser signed in to playstation.com; the sign-in lasts about two months.
+function psnPanel(s) {
+  const status = !s.psn ? 'Pas encore connecté.'
+    : s.psn.error ? `<span class="err">${esc(s.psn.error.message)}</span>`
+    : `Connecté. À renouveler avant le ${esc(dayLabel(s.psn.expiresAt.slice(0, 10), { day: 'numeric', month: 'long' }))}.`;
+  return `<section class="panel psn" style="margin-bottom:14px"><h2 style="margin-top:0">PlayStation</h2><div class="muted">${status}</div>
+    <div class="muted" style="margin-top:8px">Connecte-toi sur <a href="https://www.playstation.com" target="_blank" rel="noopener">playstation.com</a>, ouvre
+    <a href="https://ca.account.sony.com/api/v1/ssocookie" target="_blank" rel="noopener">cette page</a> et colle tout ce qu’elle affiche ici.</div>
+    <div class="line" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><input class="npsso" style="flex:1;min-width:12rem" placeholder='{"npsso":"..."}' autocomplete="off">
+    <button class="primary psn-connect">Connecter</button><span class="msg muted"></span></div></section>`;
+}
+
+function wirePsn(root) {
+  for (const box of root.querySelectorAll('.psn')) {
+    box.querySelector('.psn-connect').addEventListener('click', async () => {
+      const msg = box.querySelector('.msg');
+      msg.className = 'msg muted';
+      msg.textContent = 'Connexion…';
+      const res = await post({ action: 'psn', npsso: box.querySelector('.npsso').value });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { msg.className = 'msg err'; msg.textContent = data.error ?? `Erreur ${res.status}`; return; }
+      msg.textContent = `Connecté : ${data.games} jeux trouvés.`;
+      setTimeout(load, 1500);
+    });
+  }
 }
 
 /* ---------- Choice cards (games held until an entry is picked) ---------- */
@@ -282,7 +318,7 @@ function renderPicks(s) {
       const msg = box.querySelector('.msg');
       const picked = box.querySelector('input[type=radio]:checked')?.value;
       const key = box.dataset.key;
-      const body = { action: 'map', appid: key.startsWith('ns:') ? key : Number(key) };
+      const body = { action: 'map', appid: keyOf(key) };
       // Deleting a game still waiting for its entry: its held time is dropped and it goes to
       // « Jeux supprimés », where « Rétablir » offers the choice again for later play.
       if (dismiss) {
@@ -398,7 +434,7 @@ function renderStats(s, games) {
 
   const kpi = (label, v, sub = '') => `<div class="panel kpi"><div class="l">${label}</div><div class="v num">${v}</div>${sub ? `<div class="s">${sub}</div>` : ''}</div>`;
   const trend = prev7 ? `${d7 >= prev7 ? '▲' : '▼'} ${dur(Math.abs(d7 - prev7))} vs semaine d’avant` : '';
-  let html = `<section class="kpis">
+  let html = psnPanel(s) + `<section class="kpis">
     ${kpi('Aujourd’hui', dur(sumSince(history, today)))}
     ${kpi('7 derniers jours', dur(d7), trend)}
     ${kpi('30 derniers jours', dur(d30), `${activeDays} jour${activeDays > 1 ? 's' : ''} de jeu`)}
@@ -446,7 +482,7 @@ function renderRemoved(s) {
   const blocked = Object.values(s.blocked ?? {});
   const skipped = s.skipped ?? [];
   if (!blocked.length && !skipped.length) return '';
-  const label = (key, name) => name ?? (String(key).startsWith('ns:') ? String(key).split(':').pop() : `Steam ${key}`);
+  const label = (key, name) => name ?? (String(key).startsWith('ns:') ? String(key).split(':').pop() : String(key).startsWith('psn:') ? `PlayStation ${String(key).slice(4)}` : `Steam ${key}`);
   return `<section style="margin-top:28px"><h2>Jeux supprimés</h2><div class="panel"><div class="muted" style="margin-bottom:8px">Rien n’est envoyé à Backloggd pour ces jeux, même si Steam, le Deck ou le téléphone les voient encore.</div><ul class="log">`
     + blocked.map((b) => `<li class="removed"><span>${esc(b.title)} <span class="muted">· supprimé le ${esc(dayLabel(b.at.slice(0, 10)))}</span></span><button class="restore" data-id="${b.id}">Rétablir</button></li>`).join('')
     + skipped.map((k) => `<li class="removed"><span>${esc(label(k.appid, k.name))} <span class="muted">· supprimé avant d’être associé</span></span><button class="unskip" data-key="${esc(k.appid)}">Rétablir</button></li>`).join('')
@@ -530,7 +566,10 @@ function render() {
   const games = buildGames(s);
   for (const b of tabsEl.querySelectorAll('button')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
   out.className = '';
-  out.innerHTML = tab === 'games' ? renderGames(games) : tab === 'log' ? renderLog(s) : renderStats(s, games);
+  // An expiring or broken PlayStation sign-in shows on every tab, with the field to renew it.
+  const psnAlert = tab !== 'log' && s.psn && psnLevel(s) !== 'ok' ? psnPanel(s) : '';
+  out.innerHTML = psnAlert + (tab === 'games' ? renderGames(games) : tab === 'log' ? renderLog(s) : renderStats(s, games));
+  wirePsn(out);
   wireChart();
   for (const b of out.querySelectorAll('.filters button')) b.addEventListener('click', () => { platformFilter = b.dataset.platform; render(); });
   for (const btn of out.querySelectorAll('.details')) btn.addEventListener('click', () => openSessions(Number(btn.dataset.id)));
@@ -539,7 +578,7 @@ function render() {
       btn.disabled = true;
       const key = btn.dataset.key;
       const body = btn.classList.contains('restore') ? { action: 'restore', gameId: Number(btn.dataset.id) }
-        : { action: 'unskip', appid: key.startsWith('ns:') ? key : Number(key) };
+        : { action: 'unskip', appid: keyOf(key) };
       const res = await post(body);
       if (!res.ok) { btn.textContent = (await res.json().catch(() => ({}))).error ?? `Erreur ${res.status}`; return; }
       load();
@@ -550,7 +589,7 @@ function render() {
       const key = btn.dataset.key;
       btn.disabled = true;
       btn.textContent = 'Recherche…';
-      const res = await post({ action: 'rechoose', appid: key.startsWith('ns:') ? key : Number(key) });
+      const res = await post({ action: 'rechoose', appid: keyOf(key) });
       if (!res.ok) { btn.textContent = (await res.json().catch(() => ({}))).error ?? `Erreur ${res.status}`; return; }
       await load();
       window.scrollTo({ top: 0, behavior: 'smooth' });
