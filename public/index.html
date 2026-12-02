@@ -287,6 +287,34 @@ function wirePsn(root) {
   }
 }
 
+/* ---------- Backloggd sign-in ---------- */
+
+// When the saved session stops working, a fresh _backloggd_session cookie pasted here replaces it.
+function cookiePanel(s) {
+  return `<section class="panel bl-cookie" style="margin-bottom:14px"><h2 style="margin-top:0">Connexion Backloggd</h2>
+    <div class="err">${esc(s.lastError.message)}</div>
+    <div class="muted" style="margin-top:8px">Sur un ordinateur connecté à <a href="https://backloggd.com" target="_blank" rel="noopener">backloggd.com</a> :
+    F12, onglet Application (Chrome) ou Stockage (Firefox), Cookies, backloggd.com, copie la valeur de <code>_backloggd_session</code> et colle-la ici.</div>
+    <div class="line" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><input class="bl-value" style="flex:1;min-width:12rem" placeholder="valeur de _backloggd_session" autocomplete="off">
+    <button class="primary bl-save">Enregistrer</button><span class="msg muted"></span></div></section>`;
+}
+
+function wireCookie(root) {
+  for (const box of root.querySelectorAll('.bl-cookie')) {
+    box.querySelector('.bl-save').addEventListener('click', async () => {
+      const msg = box.querySelector('.msg');
+      msg.className = 'msg muted';
+      msg.textContent = 'Enregistrement…';
+      const res = await post({ action: 'cookie', value: box.querySelector('.bl-value').value });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { msg.className = 'msg err'; msg.textContent = data.error ?? `Erreur ${res.status}`; return; }
+      msg.textContent = 'Cookie enregistré, synchronisation…';
+      await post({ action: 'run' });
+      load();
+    });
+  }
+}
+
 /* ---------- Choice cards (games held until an entry is picked) ---------- */
 
 function pickHtml(key, v) {
@@ -304,7 +332,7 @@ function pickHtml(key, v) {
   return `<div class="panel pick" data-key="${esc(key)}">
     <h3>${esc(v.name)}</h3><div class="muted">Quelle fiche Backloggd ? Le temps de jeu attend ton choix.</div>
     <div class="choices">${cards}</div>
-    <div class="line">${choice('__other', 'Autre fiche :', noneChecked)}<input class="slug" placeholder="slug Backloggd, ex. disco-elysium-the-final-cut"></div>
+    <div class="line">${choice('__other', 'Autre fiche :', noneChecked)}<input class="slug" placeholder="lien ou slug Backloggd, ex. backloggd.com/games/disco-elysium-the-final-cut/"></div>
     <div class="line"><button class="primary confirm">Confirmer</button><button class="danger dismiss">Supprimer</button><span class="msg muted"></span></div></div>`;
 }
 
@@ -548,7 +576,7 @@ function renderLog(s) {
     <div class="panel kpi"><div class="l">Steam Deck</div><div class="s">${s.deck ? `<time>${esc(fmt(s.deck.at))}</time>${s.deck.game ? `<br>${esc(s.deck.game)}` : ''}` : 'jamais vu'}</div></div>
     <div class="panel kpi"><div class="l">Téléphone</div><div class="s">${s.phone ? `<time>${esc(fmt(s.phone.at))}</time>${s.phone.game ? `<br>${esc(s.phone.game)}` : ''}` : 'jamais vu'}</div></div>
   </section>`;
-  if (s.lastError) html += `<section class="panel err">Erreur : ${esc(s.lastError.message)}</section>`;
+  if (s.lastError && !s.lastError.auth) html += `<section class="panel err">Erreur : ${esc(s.lastError.message)}</section>`;
   if (s.pending?.length) html += `<section><h2>En attente d’envoi</h2><div class="panel"><ul class="log">${s.pending.map((d) =>
     `<li>${esc(d.name)} · ${esc(d.date)} · ${dur(d.minutes)}${d.error ? ` <span class="err">(${esc(d.error)})</span>` : ''}</li>`).join('')}</ul></div></section>`;
   html += '<section><h2>Passages récents</h2><div class="panel">';
@@ -568,8 +596,10 @@ function render() {
   out.className = '';
   // An expiring or broken PlayStation sign-in shows on every tab, with the field to renew it.
   const psnAlert = tab !== 'log' && s.psn && psnLevel(s) !== 'ok' ? psnPanel(s) : '';
-  out.innerHTML = psnAlert + (tab === 'games' ? renderGames(games) : tab === 'log' ? renderLog(s) : renderStats(s, games));
+  const cookieAlert = s.lastError?.auth ? cookiePanel(s) : '';
+  out.innerHTML = cookieAlert + psnAlert + (tab === 'games' ? renderGames(games) : tab === 'log' ? renderLog(s) : renderStats(s, games));
   wirePsn(out);
+  wireCookie(out);
   wireChart();
   for (const b of out.querySelectorAll('.filters button')) b.addEventListener('click', () => { platformFilter = b.dataset.platform; render(); });
   for (const btn of out.querySelectorAll('.details')) btn.addEventListener('click', () => openSessions(Number(btn.dataset.id)));

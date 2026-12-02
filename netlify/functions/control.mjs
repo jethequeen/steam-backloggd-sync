@@ -1,5 +1,6 @@
 import { cleanNpsso } from '../../lib/psn.mjs';
 import { deleteGame, deleteSession, reopenChoice, restoreGame } from '../../lib/sync.mjs';
+import { cleanCookie, slugFrom } from '../../lib/backloggd.mjs';
 import { connectPsn, loadDeckSeen, loadState, makeBackloggd, markDeckSeen, runSync, saveCookie, saveReport, saveState } from '../../lib/run.mjs';
 
 const json = (status, body) => Response.json(body, { status });
@@ -72,14 +73,19 @@ export default async (req) => {
                 state.mappings[appid] = null;
                 if (state.unmapped[appid]?.name) (state.skippedNames ??= {})[appid] = state.unmapped[appid].name;
             } else {
-                if (!body.slug) return json(400, { error: 'slug or skip required' });
+                const slug = slugFrom(body.slug);
+                if (!slug) return json(400, { error: 'slug or skip required' });
                 // A candidate the page offered (the dropdown) needs no new lookup.
-                let hit = state.unmapped[appid]?.candidates?.find((c) => c.slug === body.slug);
+                let hit = state.unmapped[appid]?.candidates?.find((c) => c.slug === slug);
                 if (!hit) {
                     const backloggd = await makeBackloggd();
-                    const hits = await backloggd.autocomplete(body.slug.replace(/-/g, ' '));
-                    hit = hits.find((h) => h.slug === body.slug);
-                    if (!hit) return json(404, { error: `no Backloggd game with slug ${body.slug}`, candidates: hits.slice(0, 5) });
+                    // The slug's words first, then the game's own name (slugs like slay-the-spire-ii
+                    // do not always spell the title the search knows).
+                    const hits = await backloggd.autocomplete(slug.replace(/--\d+$/, '').replace(/-/g, ' '));
+                    hit = hits.find((h) => h.slug === slug);
+                    const name = state.unmapped[appid]?.name;
+                    if (!hit && name) hit = (await backloggd.autocomplete(name)).find((h) => h.slug === slug);
+                    if (!hit) return json(404, { error: `Aucune fiche Backloggd « ${slug} »`, candidates: hits.slice(0, 5) });
                 }
                 state.mappings[appid] = hit;
             }
@@ -171,7 +177,7 @@ export default async (req) => {
         }
 
         case 'cookie':
-            if (!body.value) return json(400, { error: 'value required' });
+            if (!cleanCookie(body.value)) return json(400, { error: 'value required' });
             await saveCookie(body.value);
             return json(200, { ok: true });
 
