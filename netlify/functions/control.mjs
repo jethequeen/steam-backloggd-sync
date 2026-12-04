@@ -31,7 +31,7 @@ const keyOf = (appid) => (/^(ns|psn):/.test(String(appid ?? '')) ? appid : Numbe
  *   POST {"action":"inspect","gameId":1565}  raw Backloggd log for one game (debugging)
  *   POST {"action":"psn","npsso":"..."}     connect the PlayStation account (NPSSO from ca.account.sony.com/api/v1/ssocookie)
  *   POST {"action":"reviews"}               scan the library for « Review en attente » now (a slice; the rest follows on schedule)
- *   POST {"action":"reviewKeep","gameId":1565}    not finished: back on Playing, never moved automatically again
+ *   POST {"action":"reviewKeep","gameId":1565}    not finished: off the list while it stays on Playing
  *   POST {"action":"reviewIgnore","gameId":1565}  no review planned: off the list
  *   POST {"action":"ping"}                   connection test from the watcher's --test
  */
@@ -39,7 +39,7 @@ const keyOf = (appid) => (/^(ns|psn):/.test(String(appid ?? '')) ? appid : Numbe
 async function reviewsView(r = null) {
     r ??= await loadReviews();
     return {
-        items: Object.values(r.items).map(({ before, finishMark, ...item }) => item),
+        items: Object.values(r.items),
         queue: r.queue?.length ?? 0,
         lastScan: r.lastScan,
         error: r.error,
@@ -188,12 +188,8 @@ export default async (req) => {
             const gameId = Number(body.gameId);
             if (!Number.isInteger(gameId) || gameId <= 0) return json(400, { error: 'gameId required' });
             const r = await loadReviews();
-            try {
-                const ok = body.action === 'reviewKeep' ? await keepPlaying(r, await makeBackloggd(), gameId) : ignoreReview(r, gameId);
-                if (!ok) return json(404, { error: 'pas dans la liste' });
-            } catch (err) {
-                return json(502, { error: String(err.message ?? err) });
-            }
+            const ok = body.action === 'reviewKeep' ? keepPlaying(r, gameId) : ignoreReview(r, gameId);
+            if (!ok) return json(404, { error: 'pas dans la liste' });
             await saveReviews(r);
             return json(200, await reviewsView(r));
         }

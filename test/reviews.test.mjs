@@ -58,28 +58,16 @@ test('HLTB client: token, then search, times in minutes', async () => {
 });
 
 function fakeLibrary(games) {
-    const writes = [];
     return {
-        writes,
         libraryPage: async ({ type, page }) => (page > 1 ? [] : Object.values(games).filter((g) => (type === 'playing' ? g.log.is_playing : g.log.is_play))
             .map((g) => ({ id: g.id, slug: g.slug, title: g.title, cover: null }))),
         getGameLog: async (id) => ({ log: games[id].log, playthroughs: games[id].playthroughs }),
-        completeGame: async (id) => {
-            const before = { ...games[id].log };
-            games[id].log = { ...games[id].log, is_playing: false, is_play: true, status: 'completed' };
-            writes.push(['complete', id]);
-            return { before, finishMark: '2026-11-30' };
-        },
-        restoreShelf: async (id, before) => {
-            games[id].log = { ...games[id].log, ...before };
-            writes.push(['restore', id]);
-        },
     };
 }
 
 const hltbOf = (table) => ({ lookup: async (title) => (title in table ? { id: 1, name: title, mainMinutes: table[title] } : null) });
 
-test('scan: near-finished and idle games move to Completed; catch-up lists recent completed games', async () => {
+test('scan lists near-finished and idle Playing games, and recent completed games, without changing Backloggd', async () => {
     const games = {
         1: { id: 1, slug: 'hades', title: 'Hades', log: { is_playing: true, status: 'played' }, playthroughs: [{ play_dates: [session('2026-11-30', 20)] }] },
         2: { id: 2, slug: 'celeste', title: 'Celeste', log: { is_playing: true, status: 'played' }, playthroughs: [{ play_dates: [session('2026-11-30', 1)] }] },
@@ -93,25 +81,27 @@ test('scan: near-finished and idle games move to Completed; catch-up lists recen
     assert.equal(r.error, null);
     assert.deepEqual(Object.keys(r.items).sort(), ['1', '3', '4']);
     assert.equal(r.items[1].reason, 'near');
+    assert.equal(r.items[1].playing, true);
     assert.equal(r.items[3].reason, 'idle');
     assert.equal(r.items[4].reason, 'catchup');
-    assert.deepEqual(bl.writes, [['complete', 1], ['complete', 3]]);
+    assert.equal(games[1].log.is_playing, true);
     assert.ok(r.lastScan);
 
-    // Review written on Backloggd: gone from the list at the next scan.
-    games[1].playthroughs[0].review = 'Génial';
+    // Completed by hand, still no review: stays listed. Review written: gone.
+    games[1].log = { is_play: true, status: 'completed' };
     await scanReviews(r, bl, hltbOf({}), { now: new Date('2026-12-05T12:00:00Z') });
+    assert.equal(r.items[1].playing, false);
+    games[1].playthroughs[0].review = 'Génial';
+    await scanReviews(r, bl, hltbOf({}), { now: new Date('2026-12-06T12:00:00Z') });
     assert.equal(r.items[1], undefined);
 
-    // « Pas fini » puts the game back and it is not moved again.
-    assert.ok(await keepPlaying(r, bl, 3, { now }));
-    assert.equal(games[3].log.is_playing, true);
-    await scanReviews(r, bl, hltbOf({}), { now: new Date('2026-12-06T12:00:00Z') });
+    // « Pas fini » : off the list while it stays on Playing.
+    assert.ok(keepPlaying(r, 3, { now }));
+    await scanReviews(r, bl, hltbOf({}), { now: new Date('2026-12-07T12:00:00Z') });
     assert.equal(r.items[3], undefined);
-    assert.equal(bl.writes.filter(([w, id]) => w === 'complete' && id === 3).length, 1);
 
     assert.ok(ignoreReview(r, 4, { now }));
-    await scanReviews(r, bl, hltbOf({}), { now: new Date('2026-12-07T12:00:00Z') });
+    await scanReviews(r, bl, hltbOf({}), { now: new Date('2026-12-08T12:00:00Z') });
     assert.equal(r.items[4], undefined);
 });
 

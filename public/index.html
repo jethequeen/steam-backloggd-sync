@@ -605,12 +605,12 @@ function reviewCard(r) {
   const url = `https://backloggd.com/games/${encodeURIComponent(r.slug)}/`;
   return `<div class="game review">
     <a class="cover" href="${url}" target="_blank" rel="noopener">${coverHtml(r.cover, r.title)}
-      ${r.auto ? '<span class="badge" title="Passé en Completed automatiquement">Auto</span>' : ''}</a>
+      ${r.playing ? '<span class="badge" title="Encore en Playing sur Backloggd">Playing</span>' : ''}</a>
     <div class="t">${esc(r.title)}</div>
     <div class="why">${esc(WHY[r.reason]?.(r) ?? '')}</div>
     <a class="write" href="${url}" target="_blank" rel="noopener">Écrire la review ↗</a>
     <div class="actions">
-      ${r.auto ? `<button class="rv-keep" data-id="${r.id}" title="Remettre en Playing et ne plus le déplacer">Pas fini</button>` : ''}
+      ${r.playing ? `<button class="rv-keep" data-id="${r.id}" title="Retirer de la liste tant qu’il reste en Playing">Pas fini</button>` : ''}
       <button class="rv-ignore" data-id="${r.id}" title="Retirer de la liste">Ignorer</button>
       ${r.hltbId ? `<a href="https://howlongtobeat.com/game/${encodeURIComponent(r.hltbId)}" target="_blank" rel="noopener">HLTB</a>` : ''}
     </div>
@@ -619,12 +619,12 @@ function reviewCard(r) {
 
 function renderReviews(s) {
   const rv = s.reviews ?? { items: [], log: [] };
-  const items = [...rv.items].sort((a, b) => (b.completedAt ?? b.activity ?? '').localeCompare(a.completedAt ?? a.activity ?? ''));
+  const items = [...rv.items].sort((a, b) => (b.listedAt ?? '').localeCompare(a.listedAt ?? ''));
   const fresh = items.filter((r) => r.reason !== 'catchup');
   const catchup = items.filter((r) => r.reason === 'catchup');
   const status = rv.queue ? `Lecture de la bibliothèque : ${rv.queue} jeu${rv.queue > 1 ? 'x' : ''} à lire`
     : `Dernière vérification ${esc(ago(rv.lastScan))}`;
-  let html = `<div class="review-head"><div class="muted small">${status}. Un jeu Playing passe en Completed à 90 % du temps HowLongToBeat (histoire principale), au-delà, ou après 3 mois sans jouer.</div>
+  let html = `<div class="review-head"><div class="muted small">${status}. Un jeu Playing arrive ici à 90 % du temps HowLongToBeat (histoire principale), au-delà, ou après 3 mois sans jouer. Rien ne change sur Backloggd : tu écris la review et tu le mets en Completed.</div>
     <button class="rv-scan">Vérifier maintenant</button></div>`;
   if (rv.error) html += `<section class="panel err">Erreur : ${esc(rv.error.message)}</section>`;
   if (!items.length) html += `<div class="panel empty">${rv.lastScan ? 'Aucune review en attente.' : 'Première lecture de la bibliothèque Backloggd pas encore faite.'}</div>`;
