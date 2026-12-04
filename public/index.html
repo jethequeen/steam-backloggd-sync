@@ -123,6 +123,10 @@
   .dlg-head { display: grid; grid-template-columns: 64px 1fr; gap: 12px; align-items: center; margin-bottom: 8px; }
   .dlg-head h3 { margin: 0; font-size: 1.1rem; }
   .log ul { margin: 4px 0 0; padding-left: 1.1rem; color: var(--text-2); }
+  .review .why { font-size: 12px; color: var(--text-2); margin-top: 2px; }
+  .review .actions { flex-wrap: wrap; } .review .actions > * { white-space: nowrap; }
+  .review .write { display: inline-block; margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--accent); }
+  .review-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; margin-bottom: 14px; }
   .empty { text-align: center; padding: 30px 10px; color: var(--muted); }
 
   @media (max-width: 640px) {
@@ -149,6 +153,7 @@
 <nav class="tabs" id="tabs" role="tablist" hidden>
   <button role="tab" data-tab="stats">Aperçu</button>
   <button role="tab" data-tab="games">Jeux</button>
+  <button role="tab" data-tab="reviews">Reviews</button>
   <button role="tab" data-tab="log">Journal</button>
 </nav>
 <div id="out" class="muted">Chargement…</div>
@@ -587,6 +592,76 @@ function renderLog(s) {
   return html + '</div></section>';
 }
 
+/* ---------- Reviews ---------- */
+
+const WHY = {
+  over: (r) => `${dur(r.minutes)} joué · HowLongToBeat : ${dur(r.hltbMinutes)}`,
+  near: (r) => `${dur(r.minutes)} joué · HowLongToBeat : ${dur(r.hltbMinutes)}`,
+  idle: (r) => `Pas joué depuis le ${dayLabel(r.lastSession, { day: 'numeric', month: 'long', year: 'numeric' })}`,
+  catchup: (r) => `Completed${r.activity ? ` · ${dayLabel(r.activity, { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}`,
+};
+
+function reviewCard(r) {
+  const url = `https://backloggd.com/games/${encodeURIComponent(r.slug)}/`;
+  return `<div class="game review">
+    <a class="cover" href="${url}" target="_blank" rel="noopener">${coverHtml(r.cover, r.title)}
+      ${r.auto ? '<span class="badge" title="Passé en Completed automatiquement">Auto</span>' : ''}</a>
+    <div class="t">${esc(r.title)}</div>
+    <div class="why">${esc(WHY[r.reason]?.(r) ?? '')}</div>
+    <a class="write" href="${url}" target="_blank" rel="noopener">Écrire la review ↗</a>
+    <div class="actions">
+      ${r.auto ? `<button class="rv-keep" data-id="${r.id}" title="Remettre en Playing et ne plus le déplacer">Pas fini</button>` : ''}
+      <button class="rv-ignore" data-id="${r.id}" title="Retirer de la liste">Ignorer</button>
+      ${r.hltbId ? `<a href="https://howlongtobeat.com/game/${encodeURIComponent(r.hltbId)}" target="_blank" rel="noopener">HLTB</a>` : ''}
+    </div>
+  </div>`;
+}
+
+function renderReviews(s) {
+  const rv = s.reviews ?? { items: [], log: [] };
+  const items = [...rv.items].sort((a, b) => (b.completedAt ?? b.activity ?? '').localeCompare(a.completedAt ?? a.activity ?? ''));
+  const fresh = items.filter((r) => r.reason !== 'catchup');
+  const catchup = items.filter((r) => r.reason === 'catchup');
+  const status = rv.queue ? `Lecture de la bibliothèque : ${rv.queue} jeu${rv.queue > 1 ? 'x' : ''} à lire`
+    : `Dernière vérification ${esc(ago(rv.lastScan))}`;
+  let html = `<div class="review-head"><div class="muted small">${status}. Un jeu Playing passe en Completed à 90 % du temps HowLongToBeat (histoire principale), au-delà, ou après 3 mois sans jouer.</div>
+    <button class="rv-scan">Vérifier maintenant</button></div>`;
+  if (rv.error) html += `<section class="panel err">Erreur : ${esc(rv.error.message)}</section>`;
+  if (!items.length) html += `<div class="panel empty">${rv.lastScan ? 'Aucune review en attente.' : 'Première lecture de la bibliothèque Backloggd pas encore faite.'}</div>`;
+  if (fresh.length) html += `<section><h2>Review en attente</h2><div class="grid">${fresh.map(reviewCard).join('')}</div></section>`;
+  if (catchup.length) html += `<section><h2>Rattrapage · Completed depuis 12 mois</h2><div class="grid">${catchup.map(reviewCard).join('')}</div></section>`;
+  if (rv.log?.length) html += `<section><h2>Changements récents</h2><div class="panel"><ul class="log">${rv.log.slice(0, 8).map((l) => `<li><span class="muted small">${esc(fmt(l.at))}</span> ${esc(l.text)}</li>`).join('')}</ul></div></section>`;
+  return html;
+}
+
+function wireReviews(root) {
+  const scan = root.querySelector('.rv-scan');
+  scan?.addEventListener('click', async () => {
+    scan.disabled = true;
+    scan.textContent = 'Vérification…';
+    const res = await post({ action: 'reviews', force: true }).catch(() => null);
+    if (res?.ok) S.reviews = await res.json();
+    render();
+  });
+  for (const btn of root.querySelectorAll('.rv-keep, .rv-ignore')) {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const action = btn.classList.contains('rv-keep') ? 'reviewKeep' : 'reviewIgnore';
+      const res = await post({ action, gameId: Number(btn.dataset.id) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { btn.textContent = body.error ?? `Erreur ${res.status}`; return; }
+      S.reviews = body;
+      render();
+    });
+  }
+}
+
+function renderTabCounts(s) {
+  const b = tabsEl.querySelector('[data-tab="reviews"]');
+  const n = s.reviews?.items?.length ?? 0;
+  b.innerHTML = `Reviews${n ? ` <span class="count">${n}</span>` : ''}`;
+}
+
 /* ---------- Page ---------- */
 
 function render() {
@@ -597,7 +672,9 @@ function render() {
   // An expiring or broken PlayStation sign-in shows on every tab, with the field to renew it.
   const psnAlert = tab !== 'log' && s.psn && psnLevel(s) !== 'ok' ? psnPanel(s) : '';
   const cookieAlert = s.lastError?.auth ? cookiePanel(s) : '';
-  out.innerHTML = cookieAlert + psnAlert + (tab === 'games' ? renderGames(games) : tab === 'log' ? renderLog(s) : renderStats(s, games));
+  renderTabCounts(s);
+  out.innerHTML = cookieAlert + psnAlert + (tab === 'games' ? renderGames(games) : tab === 'log' ? renderLog(s) : tab === 'reviews' ? renderReviews(s) : renderStats(s, games));
+  wireReviews(out);
   wirePsn(out);
   wireCookie(out);
   wireChart();

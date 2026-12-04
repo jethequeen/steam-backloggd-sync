@@ -1,7 +1,8 @@
 import { cleanNpsso } from '../../lib/psn.mjs';
 import { deleteGame, deleteSession, reopenChoice, restoreGame } from '../../lib/sync.mjs';
 import { cleanCookie, slugFrom } from '../../lib/backloggd.mjs';
-import { connectPsn, loadDeckSeen, loadState, makeBackloggd, markDeckSeen, runSync, saveCookie, saveReport, saveState } from '../../lib/run.mjs';
+import { connectPsn, loadDeckSeen, loadReviews, loadState, makeBackloggd, markDeckSeen, runReviews, runSync, saveCookie, saveReport, saveReviews, saveState } from '../../lib/run.mjs';
+import { ignoreReview, keepPlaying } from '../../lib/reviews.mjs';
 
 const json = (status, body) => Response.json(body, { status });
 // Steam games are keyed by their numeric app id; emulated (ns:) and PlayStation (psn:) games by a string.
@@ -29,8 +30,23 @@ const keyOf = (appid) => (/^(ns|psn):/.test(String(appid ?? '')) ? appid : Numbe
  *   POST {"action":"unskip","appid":N}       forget "never sync" for an app: it is offered for choice again
  *   POST {"action":"inspect","gameId":1565}  raw Backloggd log for one game (debugging)
  *   POST {"action":"psn","npsso":"..."}     connect the PlayStation account (NPSSO from ca.account.sony.com/api/v1/ssocookie)
+ *   POST {"action":"reviews"}               scan the library for « Review en attente » now (a slice; the rest follows on schedule)
+ *   POST {"action":"reviewKeep","gameId":1565}    not finished: back on Playing, never moved automatically again
+ *   POST {"action":"reviewIgnore","gameId":1565}  no review planned: off the list
  *   POST {"action":"ping"}                   connection test from the watcher's --test
  */
+/** What the page needs from the review scan: the list, progress and recent changes. */
+async function reviewsView(r = null) {
+    r ??= await loadReviews();
+    return {
+        items: Object.values(r.items).map(({ before, finishMark, ...item }) => item),
+        queue: r.queue?.length ?? 0,
+        lastScan: r.lastScan,
+        error: r.error,
+        log: r.log ?? [],
+    };
+}
+
 export default async (req) => {
     const token = process.env.SYNC_TOKEN;
     if (!token || req.headers.get('authorization') !== `Bearer ${token}`) {
@@ -55,6 +71,7 @@ export default async (req) => {
             deck: await loadDeckSeen(),
             phone: await loadDeckSeen('phone'),
             psn: state.psn ?? null,
+            reviews: await reviewsView(),
         });
     }
 
@@ -160,6 +177,25 @@ export default async (req) => {
             if (!Number.isInteger(gameId) || gameId <= 0) return json(400, { error: 'gameId required' });
             const backloggd = await makeBackloggd();
             return json(200, await backloggd.getGameLog(gameId));
+        }
+
+        case 'reviews':
+            await runReviews({ budgetMs: 8_000, force: Boolean(body.force) });
+            return json(200, await reviewsView());
+
+        case 'reviewKeep':
+        case 'reviewIgnore': {
+            const gameId = Number(body.gameId);
+            if (!Number.isInteger(gameId) || gameId <= 0) return json(400, { error: 'gameId required' });
+            const r = await loadReviews();
+            try {
+                const ok = body.action === 'reviewKeep' ? await keepPlaying(r, await makeBackloggd(), gameId) : ignoreReview(r, gameId);
+                if (!ok) return json(404, { error: 'pas dans la liste' });
+            } catch (err) {
+                return json(502, { error: String(err.message ?? err) });
+            }
+            await saveReviews(r);
+            return json(200, await reviewsView(r));
         }
 
         case 'ping':
