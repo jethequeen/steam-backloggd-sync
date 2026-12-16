@@ -17,10 +17,12 @@ echo "Installation des paquets (python, termux-api)…"
 pkg install -y python termux-api >/dev/null 2>&1 </dev/null || pkg install -y python termux-api </dev/null
 
 # Shared storage access, asked once: Android shows a prompt to accept.
-if ! ls /storage/emulated/0 >/dev/null 2>&1; then
+# Listing shared storage works without it, but reading another app's file needs it, so ask
+# whenever Termux was never given storage access (no ~/storage folder yet).
+if [ ! -d "$HOME/storage" ] || ! ls /storage/emulated/0 >/dev/null 2>&1; then
     echo "Accepte l'accès aux fichiers dans la fenêtre d'Android…"
     termux-setup-storage </dev/null || true
-    for _ in $(seq 60); do ls /storage/emulated/0 >/dev/null 2>&1 && break; sleep 2; done
+    for _ in $(seq 60); do [ -d "$HOME/storage" ] && break; sleep 2; done
 fi
 
 mkdir -p "$BIN" "$HOME/.config" "$HOME/.local/state"
@@ -59,10 +61,10 @@ termux-job-scheduler --job-id 4243 --period-ms 900000 --persisted true --script 
 
 result="$(python "$BIN/backloggd-azahar.py" --test 2>&1 || true)"
 echo "$result"
-if printf '%s' "$result" | grep -q "gestion de tous les fichiers"; then
+if printf '%s' "$result" | grep -q "Accès à tous les fichiers"; then
     # The file belongs to Azahar: Termux needs Android's « all files » access to read it.
     am start -a android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION -d package:com.termux >/dev/null 2>&1 || true
-    echo "PAS PRÊT : active « Autoriser la gestion de tous les fichiers » pour Termux (écran ouvert), puis relance la même commande."
+    echo "PAS PRÊT : active l’accès à tous les fichiers pour Termux (écran ouvert), puis relance la même commande."
 elif printf '%s' "$result" | grep -q "ÉCHEC"; then
     echo "PAS PRÊT : corrige le point ÉCHEC ci-dessus, puis relance la même commande."
 else

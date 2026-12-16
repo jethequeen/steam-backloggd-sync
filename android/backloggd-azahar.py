@@ -19,9 +19,11 @@ The first run only records Azahar's totals: time played before the install is ne
   --scan         print Azahar's totals with game names and exit
   --test         check that the file and the site can both be reached
 """
+import base64
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -116,8 +118,8 @@ class AccessError(Exception):
     pass
 
 
-ACCESS_HELP = ('Termux ne peut pas lire le fichier d’Azahar. Paramètres > Applis > Termux > Autorisations > '
-               'Fichiers et contenus multimédias > « Autoriser la gestion de tous les fichiers ».')
+ACCESS_HELP = ('Termux ne peut pas lire le fichier d’Azahar. Lance termux-setup-storage et autorise l’accès '
+               'à tous les fichiers (Paramètres > Applis > Accès spécifiques des applis > Accès à tous les fichiers > Termux).')
 
 
 def read_totals(path):
@@ -126,7 +128,29 @@ def read_totals(path):
     try:
         return parse(Path(path).read_bytes())
     except PermissionError as err:
-        raise AccessError(str(err)) from err
+        # Shizuku, if set up for Eden, can still read it.
+        data = read_with_rish(path)
+        if data is None:
+            raise AccessError(str(err)) from err
+        return parse(data)
+
+
+def read_with_rish(path):
+    rish = os.environ.get('RISH') or shutil.which('rish')
+    if not rish:
+        return None
+    try:
+        out = subprocess.run([rish, '-c', f"echo RISH_OK; base64 '{path}'"], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if 'RISH_OK' not in out:
+        return None
+    lines = out.split('RISH_OK', 1)[1].split()
+    try:
+        return base64.b64decode(''.join(l for l in lines if re.fullmatch(r'[A-Za-z0-9+/=]+', l)))
+    except ValueError:
+        return None
 
 
 def parse(data):
