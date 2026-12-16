@@ -50,6 +50,16 @@ curl -sL https://raw.githubusercontent.com/jethequeen/steam-backloggd-sync/main/
 
 Vérifier : `python ~/.local/bin/backloggd-eden.py --test` (Shizuku et site) ou `--scan` (totaux d'Eden avec les noms). Journal : `~/.local/state/backloggd-eden.log`. La page du site indique quand le téléphone l'a contacté pour la dernière fois.
 
+### Jeux 3DS sur téléphone Android (Azahar)
+
+Azahar garde aussi un total cumulé par jeu, dans `<dossier d'Azahar>/sysdata/play_time.bin` (même format qu'Eden : Title ID puis secondes, enregistré aux 30 secondes pendant le jeu). Ce dossier est celui choisi au premier lancement d'Azahar, dans le stockage partagé : Termux le lit directement après `termux-setup-storage`, sans Shizuku. Le script `android/backloggd-azahar.py` trouve le fichier tout seul (ou via `AZAHAR_DIR` dans `~/.config/backloggd-azahar.env`), tourne aux 15 minutes (tâche 4243) et envoie les totaux du jour avec la plateforme 3DS. Les noms viennent de [3dsdb](https://github.com/hax0kartik/3dsdb). Le compte commence à l'installation.
+
+```sh
+curl -sL https://raw.githubusercontent.com/jethequeen/steam-backloggd-sync/main/android/install-azahar.sh | bash
+```
+
+Vérifier : `python ~/.local/bin/backloggd-azahar.py --test` ou `--scan`. Journal : `~/.local/state/backloggd-azahar.log`.
+
 > Backloggd n'a pas d'API publique. Ce projet utilise les mêmes endpoints que le site lui-même, tels que documentés par [backloggd-mcp](https://github.com/DenisionSoft/backloggd-mcp). Ils peuvent changer sans préavis.
 
 ### Jeux PS4 et PS5 (PlayStation Network)
