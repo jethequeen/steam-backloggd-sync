@@ -19,10 +19,13 @@ The first run only records Azahar's totals: time played before the install is ne
   --scan         print Azahar's totals with game names and exit
   --test         check that the file and the site can both be reached
 """
+import base64
 import json
 import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -38,6 +41,7 @@ STORAGE_ROOTS = ('/storage/emulated/0', '/sdcard')
 KEEP_DAYS = 7
 DEVICE = 'phone'
 SYSTEM = '3ds'
+NOTIFY_ID = 'backloggd-azahar'
 
 
 def load_env():
@@ -110,8 +114,43 @@ def _listable(path):
         return False
 
 
+class AccessError(Exception):
+    pass
+
+
+ACCESS_HELP = ('Termux ne peut pas lire le fichier d’Azahar. Lance termux-setup-storage et autorise l’accès '
+               'à tous les fichiers (Paramètres > Applis > Accès spécifiques des applis > Accès à tous les fichiers > Termux).')
+
+
 def read_totals(path):
-    return parse(Path(path).read_bytes())
+    """Azahar's totals as {title id: seconds}. Raises AccessError when Android refuses the read
+    (Termux sees the file but lacks « all files » access: the file belongs to Azahar)."""
+    try:
+        return parse(Path(path).read_bytes())
+    except PermissionError as err:
+        # Shizuku, if set up for Eden, can still read it.
+        data = read_with_rish(path)
+        if data is None:
+            raise AccessError(str(err)) from err
+        return parse(data)
+
+
+def read_with_rish(path):
+    rish = os.environ.get('RISH') or shutil.which('rish')
+    if not rish:
+        return None
+    try:
+        out = subprocess.run([rish, '-c', f"echo RISH_OK; base64 '{path}'"], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if 'RISH_OK' not in out:
+        return None
+    lines = out.split('RISH_OK', 1)[1].split()
+    try:
+        return base64.b64decode(''.join(l for l in lines if re.fullmatch(r'[A-Za-z0-9+/=]+', l)))
+    except ValueError:
+        return None
 
 
 def parse(data):
@@ -121,6 +160,20 @@ def parse(data):
         if title_id and seconds:
             totals[f'{title_id:016X}'] = seconds
     return totals
+
+
+def notify(title, text):
+    try:
+        subprocess.run(['termux-notification', '--id', NOTIFY_ID, '--title', title, '--content', text], timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def clear_notification():
+    try:
+        subprocess.run(['termux-notification-remove', NOTIFY_ID], timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def clean_name(name):
@@ -243,7 +296,10 @@ def main():
         if not path:
             sys.exit(file_message())
         print(path)
-        totals = read_totals(path)
+        try:
+            totals = read_totals(path)
+        except AccessError:
+            sys.exit(f'ÉCHEC : {ACCESS_HELP}')
         names = (state or {}).get('names', {})
         missing = set(totals) - set(names)
         if missing:
@@ -259,7 +315,14 @@ def main():
         site = f'https://{site}'
 
     if '--test' in sys.argv:
-        print(f'OK : Azahar trouvé ({path}).' if path else file_message())
+        if not path:
+            print(file_message())
+        else:
+            try:
+                read_totals(path)
+                print(f'OK : Azahar lisible ({path}).')
+            except AccessError:
+                print(f'ÉCHEC : {ACCESS_HELP}')
         print(test_connection(site, token))
         return
 
@@ -268,7 +331,13 @@ def main():
         print(file_message(), file=sys.stderr)
         if state is None:
             sys.exit(1)
-    totals = read_totals(path) if path else {}
+    try:
+        totals = read_totals(path) if path else {}
+    except AccessError as err:
+        print(f'read failed: {err}', file=sys.stderr)
+        notify('Backloggd : Azahar illisible', ACCESS_HELP)
+        sys.exit(1)
+    clear_notification()
     if state is None:
         # Counting starts now: the totals Azahar already holds are the baseline, never sent.
         state = {'known': dict(totals), 'days': {}, 'dirty': [], 'names': {}}
